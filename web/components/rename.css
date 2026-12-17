@@ -1,0 +1,15 @@
+.ef .ef-edit { padding:6px; vertical-align:middle; margin-inline-start:6px; color:var(--ef-muted); opacity:.75 }
+.ef .ef-edit:hover { opacity:1; background:var(--ef-tint) }
+.ef-task:has(.ef-edit) label {max-width: calc(100% - 35px)}
+.ef .ef-editor {
+  margin:auto; padding:24px; width:min(380px, 94vw); font:400 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  color:var(--ef-ink); background:var(--ef-pane); border:1px solid var(--ef-line); border-radius:16px;
+}
+.ef .ef-editor::backdrop { background:#201b1859 }
+.ef .ef-editor strong {font-size:18px; font-weight:600}
+.ef .ef-editor input {display:block; cursor:text; background:var(--ef-paper); width:100%; margin-block:15px 8px; padding:10px; color:inherit; border:1px solid var(--ef-line); border-radius:8px; font-size:16px}
+.ef .ef-editor p {margin:0; display:block; font-size:13px; color:var(--ef-muted)}
+.ef .ef-editor footer { display:flex; margin-top:22px; gap:10px; align-items:center }
+.ef .ef-editor button {padding:7px 12px; font-size:14px}
+.ef .ef-editor button:first-child {padding-left:0; margin-right:auto; color:var(--ef-accent)}
+.ef .ef-editor button[type=submit] {background:var(--ef-ink); color:var(--ef-paper)}

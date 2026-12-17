@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "typeRoots": ["../extension/node_modules/@types"],
+    "rootDir": "..",
+    "strict": true,
+    "allowJs": true,
+    "esModuleInterop": true,
+    "target": "ES2022",
+    "module": "commonjs",
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "../scripts/**/*.ts"]
+}

@@ -1,0 +1,75 @@
+.ef-letter, .ef-feedback { color: var(--ef-accent); pointer-events: none }
+.ef-mail-path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-dasharray: 1.8 2;
+  opacity: .68;
+}
+.ef-letter[data-route=direct] .ef-mail-path { stroke-dasharray: none; opacity: .78 }
+.ef-letter[data-leg=send] .ef-mail-path { stroke-dasharray: 72 102; opacity: .5 }
+.ef-envelope { filter: drop-shadow(0 1px 1.5px #33170322) }
+.ef-feedback {
+  position: absolute;
+  inset: 1px;
+  border: 1px solid currentColor;
+  border-radius: 15px;
+  box-shadow: inset 0 0 12px color-mix(in srgb, currentColor 11%, transparent);
+  animation: ef-depart ease-out both;
+}
+.ef-feedback:is([data-effect=receive], [data-effect=start]) { animation-name: ef-arrive }
+.ef-feedback[data-effect=complete] {
+  border-color: transparent;
+  box-shadow: none;
+  animation-name: ef-accomplished;
+}
+.ef-feedback svg { position: absolute; right: -4px; top: -13px }
+.ef-check-stroke { stroke-dasharray: 1; animation: ef-check .34s .1s ease-out both }
+.ef-check-rays { transform-origin: center; animation: ef-rays .55s .22s ease-out both }
+@keyframes ef-depart {
+  0% { opacity: 0; transform: scale(.94) }
+  18% { opacity: .68 }
+  100% { opacity: 0; transform: scale(1.04) }
+}
+@keyframes ef-arrive {
+  0% { opacity: 0; transform: scale(1.045) }
+  23%, 48% { opacity: 1; transform: scale(1) }
+  100% { opacity: 0 }
+}
+.ef-feedback[data-effect=receive] {
+  box-shadow: inset 0 0 0 .5px currentColor, inset 0 0 19px color-mix(in srgb, currentColor 15%, transparent);
+}
+.ef-feedback[data-handoff=true] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  box-shadow: inset 0 0 0 .8px currentColor, 0 0 0 4px color-mix(in srgb, currentColor 9%, transparent);
+}
+/* Counts follow the record immediately. Only their emphasis follows the page. */
+@media (prefers-reduced-motion: no-preference) {
+  .ef-node[data-acknowledge=true][data-collected=true] .ef-state,
+  .ef-node[data-acknowledge=true][data-collected=false] .ef-meta {
+    animation: ef-acknowledge 1s ease-in-out both;
+    border-radius: 4px;
+  }
+}
+@keyframes ef-acknowledge {
+  24%, 62% {
+    background: var(--ef-accent);
+    box-shadow: 0 0 0 3px var(--ef-accent);
+    color: var(--ef-pane);
+  }
+}
+@keyframes ef-accomplished {
+  0% { opacity: 0; transform: translateY(5px) }
+  18%, 69% { opacity: 1; transform: none }
+  100% { opacity: 0; transform: translateY(-3px) }
+}
+@keyframes ef-check { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+@keyframes ef-rays {
+  from { transform: scale(.5); opacity: 0 }
+  55% { opacity: 1 }
+  to { transform: scale(1.12); opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ef-letter, .ef-feedback { display: none }
+}

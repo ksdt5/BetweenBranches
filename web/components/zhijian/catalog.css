@@ -1,0 +1,159 @@
+.ef .ef-catalog-modal {
+  margin: auto;
+  padding: 0;
+  width: min(730px, 94vw);
+  max-height: none;
+  border: 1px solid var(--ef-line);
+  border-radius: 18px;
+  background: var(--ef-pane);
+  color: inherit;
+  font: inherit;
+  box-shadow: 0 18px 70px #25170726;
+}
+.ef-catalog-modal::backdrop { background: #211d1959 }
+.ef-catalog {
+  --inset: clamp(16px, 3vw, 30px);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  min-height: 0;
+  margin: 0 auto;
+  padding-top: clamp(16px, 4vh, 50px);
+  color: var(--ef-ink);
+}
+.ef-catalog[data-modal=true] { height: min(730px, 86dvh); padding-top: 16px }
+.ef-catalog-heading, .ef-catalog-search, .ef-catalog-sources {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-inline: var(--inset);
+}
+.ef-catalog-heading { justify-content: space-between; gap: 8px; margin-bottom: 14px }
+.ef-catalog h2 { font-weight: 600; font-size: clamp(21px, 2vw, 28px); line-height: 1.4; letter-spacing: -.4px }
+.ef-catalog[data-modal=true] h2 { font-size: 20px }
+.ef-catalog .ef-catalog-close, .ef-catalog-search button { width: 36px; height: 36px; flex: none; color: var(--ef-muted) }
+.ef-catalog .ef-catalog-close { margin-right: -7px }
+.ef-catalog .ef-catalog-close:hover, .ef-catalog-search button:hover, .ef-catalog-more:hover { background: var(--ef-tint) }
+.ef-catalog .ef-catalog-resume { min-height: 36px; gap: 4px; font-size: 13px; color: var(--ef-accent) }
+.ef-catalog-search {
+  gap: 11px;
+  color: var(--ef-muted);
+  border-radius: 12px;
+  border: 1px solid var(--ef-line);
+  background: var(--ef-pane);
+  padding-inline: 15px 6px;
+  min-height: 46px;
+}
+.ef-catalog[data-modal=true] .ef-catalog-search { background: var(--ef-paper) }
+.ef-catalog-search:focus-within { border-color: var(--ef-accent) }
+.ef-catalog-search input { cursor: text; min-width: 0; flex: 1; color: var(--ef-ink); outline: 0; font-size: 16px; padding-block: 9px }
+.ef-catalog-search input::placeholder { color: var(--ef-muted) }
+.ef-catalog-search input::-webkit-search-cancel-button { appearance: none }
+.ef-catalog-sources { gap: clamp(14px, 2.6vw, 26px); color: var(--ef-muted); border-bottom: 1px solid var(--ef-line); margin-top: 6px }
+.ef-catalog-sources button { min-height: 42px; font-size: 14px; border-radius: 0; border-bottom: 2px solid transparent; white-space: nowrap }
+.ef-catalog-sources button[aria-pressed=true] { font-weight: 550; border-color: currentColor; color: var(--ef-accent) }
+.ef-catalog-sources span { margin-inline-start: auto; font-size: 12px; text-align: end }
+.ef-catalog-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--ef-line) transparent;
+  scrollbar-width: thin;
+  padding-inline: var(--inset);
+  scroll-padding-block: 6px;
+}
+.ef-catalog-row { position: relative; border-bottom: 1px solid var(--ef-line) }
+.ef-catalog-row:last-child { border-bottom: none }
+.ef-catalog-group { display: flex; gap: 4px; align-items: center; margin-inline: -10px; padding-inline: 10px 6px; border-radius: 10px }
+.ef-catalog-group:hover, .ef-catalog-group:focus-within { background: var(--ef-tint) }
+.ef-catalog .ef-catalog-open, .ef-catalog-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 3px 16px;
+  align-items: baseline;
+  min-width: 0;
+  padding-block: 15px;
+  text-align: left;
+}
+.ef-catalog-name { display: flex; gap: 9px; min-width: 0; align-items: baseline }
+.ef-catalog-name strong, .ef-catalog-note bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.ef-catalog-name strong { font-size: 16px; font-weight: 550; line-height: 1.45 }
+.ef-catalog-name small { white-space: nowrap; color: var(--ef-accent); flex-shrink: 0 }
+.ef-catalog-note { display: flex; align-items: center; gap: 3px; font-size: 13px; grid-column: 1; color: var(--ef-ink) }
+.ef-catalog-note[data-jump=true] { color: var(--ef-accent) }
+.ef-catalog-note svg, .ef-catalog-round svg, .ef-catalog-resume svg { transform: rotate(-90deg) }
+.ef-catalog-meta { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 3px 12px; flex-wrap: wrap; justify-content: end }
+.ef-catalog-meta, .ef-catalog time { font-size: 12px; color: var(--ef-muted) }
+.ef-catalog time { white-space: nowrap }
+.ef-catalog-meta time { flex-basis: 100%; text-align: end }
+.ef-catalog-open:not(:has(.ef-catalog-note)) .ef-catalog-name { align-self: center }
+.ef-catalog .ef-catalog-split button {
+  display: flex;
+  grid-column: 1;
+  justify-content: start;
+  padding: 0;
+  min-width: 0;
+  text-align: left;
+}
+.ef-catalog-split .ef-catalog-jump:hover bdi { text-decoration: underline; text-underline-offset: 3px }
+.ef-catalog-group > .ef-edit { width: 36px; height: 36px; flex: none; margin: 0 }
+.ef-catalog-group > .ef-edit:hover { background: var(--ef-pane) }
+.ef-catalog-row mark { background: var(--ef-soft); color: var(--ef-accent); border-radius: 3px }
+.ef-catalog .ef-catalog-more { min-height: 32px; gap: 5px; padding-inline: 7px; color: var(--ef-accent); font-size: 13px }
+.ef-catalog-row:has(> .ef-catalog-more) .ef-catalog-open { padding-bottom: 7px }
+.ef-catalog-row > .ef-catalog-more { display: flex; margin: 0 auto 6px -7px }
+.ef-catalog-rounds { border-left: 1px solid var(--ef-line); margin: 0 0 15px 6px; padding-left: 14px }
+.ef-catalog-rounds .ef-catalog-round {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  min-height: 39px;
+  padding: 5px 7px;
+  text-align: left;
+  font-size: 13px;
+}
+.ef-catalog-rounds .ef-catalog-round:hover { background: var(--ef-tint) }
+.ef-catalog-round bdi { margin-right: auto; overflow-wrap: anywhere }
+.ef-catalog-round svg { color: var(--ef-muted) }
+.ef-catalog-next { padding-block: 12px; text-align: center }
+.ef-catalog-empty { text-align: center; color: var(--ef-muted); font-size: 13px; padding: clamp(18px, 9vh, 95px) 4px }
+.ef-catalog-empty strong { display: block; font-weight: 550; font-size: 16px; margin-bottom: 5px; color: var(--ef-ink) }
+.ef-catalog-empty button { margin-top: 8px; color: var(--ef-accent); min-height: 38px }
+.ef-catalog > footer { margin-inline: var(--inset); padding-block: 11px 15px; border-top: 1px solid var(--ef-line); font-size: 12px; color: var(--ef-muted) }
+@media (max-width: 610px) {
+  .ef .ef-catalog-modal { width: calc(100vw - 16px); max-width: none; border-radius: 15px }
+  .ef-catalog[data-modal=true] { height: calc(100dvh - 32px); padding-top: 10px }
+  .ef-catalog-heading { margin-bottom: 10px }
+  .ef-catalog-sources button { font-size: 13px }
+  .ef-catalog-search { gap: 7px; padding-left: 10px }
+  .ef-catalog-search input::placeholder { font-size: 14px }
+  .ef-catalog .ef-catalog-open, .ef-catalog-split { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding-block: 14px }
+  .ef-catalog-name strong, .ef-catalog-note bdi { -webkit-line-clamp: 3 }
+  .ef-catalog-split { padding-block: 7px 12px; gap: 0 }
+  .ef-catalog .ef-catalog-split button { min-height: 36px; justify-content: center; align-items: stretch; flex-direction: column }
+  .ef-catalog-open:not(:has(.ef-catalog-note)) .ef-catalog-name { align-self: auto }
+  .ef-catalog-meta { gap: 3px 9px; justify-content: start }
+  .ef-catalog-meta time { flex-basis: auto }
+  .ef-catalog-row > .ef-catalog-more { min-height: 38px }
+  .ef-catalog-rounds .ef-catalog-round { min-height: 44px; padding: 7px 4px }
+  .ef-catalog-round time { display: none }
+  .ef-catalog-group > .ef-edit { width: 38px; height: 42px }
+  .ef-catalog > footer { padding-block: 9px max(10px, env(safe-area-inset-bottom)) }
+}
+@media (max-height: 500px) {
+  .ef-catalog, .ef-catalog[data-modal=true] { padding-top: 5px }
+  .ef-catalog-heading { margin-bottom: 4px }
+  .ef-catalog-sources { margin-top: 0 }
+  .ef-catalog-sources button { min-height: 36px }
+  .ef-catalog > footer { padding-block: 5px }
+}
