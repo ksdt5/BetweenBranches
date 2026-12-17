@@ -196,6 +196,8 @@ function Directory({sessions, hide, currentId, onSelect, close, initialSource, l
       {!hits.length && <li className="ef-catalog-empty">
         <strong>{pending ? '正在整理本地会话…' : terms.length ? '没有匹配的会话' : '暂无' +
           (source === 'all' ? '本地' : ' ' + sources[source] + ' ') + '会话'}</strong>
+        {!pending && !terms.length && source === 'all' &&
+          <p>在 Codex 或 Claude Code 中开始一次会话。发现本地记录后，这里会自动更新。</p>}
         {!pending && !!terms.length && <p>换个主题词，或试试已知的轮次。</p>}
         {!pending && source !== 'all' && <button type="button" onClick={() => {setSource('all'); setLimit(pageSize)}}>查看全部来源</button>}
       </li>}

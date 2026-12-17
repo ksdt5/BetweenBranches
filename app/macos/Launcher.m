@@ -2,17 +2,13 @@
 #import <Cocoa/Cocoa.h>
 
 static NSString *const title = @"枝间";
-static NSString *setting(NSString *key) {
-    return [NSBundle.mainBundle objectForInfoDictionaryKey:key];
-}
-
 // Run outside the main queue. Only zhijian.mjs owns the service key and start/stop lock.
 static NSURL *runLauncher(BOOL stopping, NSString **failure) {
     NSString *root = NSBundle.mainBundle.resourcePath;
-    NSString *node = setting(@"AFNode");
+    NSString *node = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Helpers/node"];
     NSFileManager *files = NSFileManager.defaultManager;
     if (![files isExecutableFileAtPath:node]) {
-        *failure = @"这台 Mac 上的运行组件已移动或不可用，请检查本机安装。";
+        *failure = @"内置运行组件不可用，请重新下载完整的枝间应用。";
         return nil;
     }
     NSString *script = [root stringByAppendingPathComponent:@"app/zhijian.mjs"];
@@ -35,7 +31,7 @@ static NSURL *runLauncher(BOOL stopping, NSString **failure) {
     task.standardInput = NSFileHandle.fileHandleWithNullDevice;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     if (![task launchAndReturnError:nil]) {
-        *failure = @"无法运行本机启动器，请检查应用和项目文件的访问权限。";
+        *failure = @"无法运行本机启动器，请检查应用是否完整。";
         return nil;
     }
     [task waitUntilExit];
@@ -60,6 +56,7 @@ static NSURL *runLauncher(BOOL stopping, NSString **failure) {
 @property (strong) NSMenuItem *openItem;
 @property (strong) NSMenuItem *stopItem;
 @property BOOL busy;
+@property BOOL stopped;
 @property NSTimeInterval lastOpen;
 @end
 @implementation ZhijianApp
@@ -94,7 +91,7 @@ static NSURL *runLauncher(BOOL stopping, NSString **failure) {
             self.stopItem.enabled = YES;
             self.openItem.title = @"打开分工树";
             if (error) { [self notice:error]; return; }
-            if (stop) { [NSApp terminate:nil]; return; }
+            if (stop) { self.stopped = YES; [NSApp terminate:nil]; return; }
             self.lastOpen = NSProcessInfo.processInfo.systemUptime;
             if (![NSWorkspace.sharedWorkspace openURL:url])
                 [self notice:@"服务已启动，但无法打开默认浏览器。请检查默认浏览器后重新打开分工树。"];
@@ -106,6 +103,12 @@ static NSURL *runLauncher(BOOL stopping, NSString **failure) {
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
     if (NSProcessInfo.processInfo.systemUptime - self.lastOpen > 1.25) [self launch:NO];
     return NO;
+}
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    if (!self.stopped && !self.busy) {
+        NSString *error = nil;
+        runLauncher(YES, &error);
+    }
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
@@ -127,13 +130,35 @@ static NSURL *runLauncher(BOOL stopping, NSString **failure) {
     self.stopItem = [menu addItemWithTitle:@"停止服务并退出" action:@selector(stop:) keyEquivalent:@""];
     for (NSMenuItem *item in menu.itemArray) if (item.action) item.target = self;
     self.status.menu = menu;
-    // Restore the menu after a local upgrade without opening a second browser tab.
-    if (![NSProcessInfo.processInfo.arguments containsObject:@"--menu-only"]) [self launch:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--menu-only"]) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *key = @"ReadOnlyWelcome1";
+    if (![defaults boolForKey:key]) {
+        NSAlert *welcome = [NSAlert new];
+        welcome.messageText = @"欢迎使用枝间";
+        welcome.informativeText = @"枝间会在默认浏览器中展示这台 Mac 上的 Codex 和 Claude Code 会话。初始隐藏原文，记录只在本机读取。请在可信的电脑上使用。\n\n此应用采用本地签名，未经 Apple 公证。请确认你从 ksdt5/zhijian 的 GitHub Releases 下载。";
+        [welcome addButtonWithTitle:@"打开分工树"];
+        [welcome addButtonWithTitle:@"退出"];
+        [NSApp activateIgnoringOtherApps:YES];
+        if ([welcome runModal] != NSAlertFirstButtonReturn) {
+            self.stopped = YES;
+            [NSApp terminate:nil];
+            return;
+        }
+        [defaults setBool:YES forKey:key];
+    }
+    [self launch:NO];
 }
 @end
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        if (argc == 2 && strcmp(argv[1],"--stop") == 0) {
+            NSString *error = nil;
+            runLauncher(YES, &error);
+            if (error) { fprintf(stderr,"%s\n",error.UTF8String); return 1; }
+            return 0;
+        }
         if (argc == 2 && strcmp(argv[1],"--check") == 0) {
             NSString *error = nil;
             NSURL *url = runLauncher(NO, &error);

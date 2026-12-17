@@ -1,6 +1,6 @@
 {
   "name": "zhijian",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "Apache-2.0",
   "engines": {
@@ -12,7 +12,8 @@
     "demo": "node scripts/demo.mjs",
     "typecheck": "pnpm --dir extension exec tsc -p tsconfig.test.json && pnpm --dir extension exec tsc -p ../app/tsconfig.json --noEmit && pnpm --dir web exec tsc --noEmit",
     "test": "node --import tsx --test \"scripts/**/*.test.ts\" \"app/src/**/*.test.ts\" \"extension/test/**/*.test.ts\" && tsx --tsconfig web/tsconfig.json --test \"web/components/zhijian/*.test.ts\"",
-    "mac": "bash app/macos/build.sh \"app/dist/枝间.app\""
+    "mac": "bash app/macos/build.sh \"app/dist/枝间.app\"",
+    "dmg": "bash app/macos/dmg.sh"
   },
   "devDependencies": {
     "esbuild": "^0.20.2",

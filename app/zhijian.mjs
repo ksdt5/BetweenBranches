@@ -49,7 +49,7 @@ async function run() {
   }
   if (!current) {
     const app = path.join(root,'app/dist/app.js')
-    if (!fs.existsSync(app)) throw Error('请在源码目录运行 pnpm run build:app。')
+    if (!fs.existsSync(app)) throw Error('请在源码目录运行 pnpm run build。')
     const child = spawn(process.execPath,[app,'--no-open','--auto-port'],{
       cwd:root, stdio:'ignore', detached:true, env:{...process.env,ZHIJIAN_TELEMETRY:'false'},
     })

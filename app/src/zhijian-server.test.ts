@@ -60,7 +60,7 @@ async function http(url: string, headers: Record<string, string> = access, metho
 }
 
 test('Zhijian build protects and refreshes both tree sources without writing to HOME', {
-  skip: !existsSync(app) && 'Run pnpm run build:app first', timeout: 30000,
+  skip: !existsSync(app) && 'Run pnpm run build first', timeout: 30000,
 }, async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'zhijian-http-')))
   const expected = new Map<string, { contents: string; ctime: number }>()
