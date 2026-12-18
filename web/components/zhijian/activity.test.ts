@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import type { Member, Snapshot, TreeEvent } from '../../../shared/zhijian'
-import { activity } from './activity'
+import { activity, isCollected } from './activity'
 
 function person(id: string, parentId?: string, runs: Member['runs'] = [{start:0}]): Member {
   return {id,parentId,runs,usage:[],title:'相同职责',task:'PRIVATE'}
@@ -99,6 +99,80 @@ test('only matched direct launches count; late returns and subsequent work remai
   assert.equal(members.get('m')!.latest?.time,160)
   assert.equal(recent.filter(e=>e.kind==='return').length,3)
   assert.deepEqual([sent,received,failed],[0,0,0])
+})
+
+test('a prior-turn follow-up and a fresh dispatch must each come back from their own member', () => {
+  const workers = [person('m'),person('a','m',[{start:12,end:70}]),person('b','m',[{start:20,end:32}])]
+  const events = [
+    event('spawn',10,{id:'new'}),
+    event('followup',16,{id:'again',to:'b',end:18,status:'ok'}),
+    event('return',35,{id:'b-back',from:'b',to:'m'}),
+    event('return',75,{id:'a-back',from:'a',to:'m'}),
+  ]
+  function progress(at:number, rows=events) {
+    const m=activity(data(rows,workers),at).members.get('m')!
+    return [m.dispatched,m.expected,m.settled,m.returned,m.handoffs,isCollected(m)]
+  }
+  assert.deepEqual(progress(17),[1,1,0,0,0,false])
+  assert.deepEqual(progress(18),[1,2,0,0,0,false])
+  assert.deepEqual(progress(35),[1,2,1,1,1,false])
+  assert.deepEqual(progress(74),[1,2,1,1,1,false])
+  assert.deepEqual(progress(75),[1,2,2,2,2,true])
+  assert.deepEqual(progress(Infinity,[...events].reverse()),progress(75))
+  assert.deepEqual(progress(35,[...events,events[1],events[2]]),progress(35))
+  assert.deepEqual(progress(35,events.filter(e=>e.type!=='followup')),[1,1,0,1,1,false])
+  assert.deepEqual(progress(Infinity,events.filter(e=>e.type!=='followup')),[1,1,1,2,2,false])
+})
+
+test('a second run reopens one assignment, while earlier returns remain in the history', () => {
+  const workers=[person('m'),person('a','m',[{start:10,end:30},{start:52,end:73}])]
+  const s=data([
+    event('spawn',5),event('return',32,{from:'a',to:'m'}),
+    event('followup',40,{status:'failed',end:41}),
+    event('followup',50,{status:'ok',end:58}),
+    event('return',74,{from:'a',to:'m'}),
+  ],workers)
+  const progress=(at:number)=>{
+    const m=activity(s,at).members.get('m')!
+    return [m.expected,m.settled,m.returned,m.handoffs,isCollected(m)]
+  }
+  assert.deepEqual(progress(41),[1,1,1,1,true])
+  assert.deepEqual(progress(52),[1,0,1,1,false])
+  assert.equal(activity(s,52).members.get('a')!.reopened,true)
+  assert.deepEqual(progress(73),[1,0,1,1,false])
+  assert.deepEqual(progress(74),[1,1,1,2,true])
+  assert.ok(!activity(s,74).members.get('a')!.reopened)
+  assert.deepEqual(progress(32),[1,1,1,1,true])
+})
+
+test('an unresolved direct follow-up suppresses all-collected without inventing new work', () => {
+  const people=[person('m'),person('a','m',[{start:10,end:20}])]
+  const first=[event('spawn',5), event('return',21,{from:'a',to:'m'})]
+  for (const status of ['pending','unknown','ok','failed'] as const) {
+    const frame=data([...first,event('followup',30,{status,end:status==='pending'?undefined:40})],people)
+    assert.equal(isCollected(activity(frame,29).members.get('m')!),true)
+    assert.equal(isCollected(activity(frame,31).members.get('m')!),false)
+    const m=activity(frame,40).members.get('m')!
+    assert.deepEqual([m.returned,m.expected,m.handoffs],[1,1,1])
+    assert.equal(isCollected(m),status==='failed')
+    assert.equal(m.awaitingFollowup,status==='ok')
+  }
+})
+
+test('follow-ups without a new spawn count only on the direct and confirmed assignment', () => {
+  const s=data([
+    event('followup',12,{to:'a',status:'ok',end:26}),
+    event('followup',13,{to:'b',status:'failed',end:16}),
+    event('followup',14,{to:'c',status:'ok',end:17}),
+    event('return',25,{from:'a',to:'m'}),
+  ],[person('m'),person('a','m',[{start:15,end:24}]),person('b','m',[]),person('c','a',[])])
+  const main=(at:number)=>activity(s,at).members.get('m')!
+  assert.equal(main(25).expected,0)
+  assert.equal(isCollected(main(25)),false)
+  assert.equal(main(26).dispatched,0)
+  assert.equal(main(26).expected,1)
+  assert.equal(main(26).settled,1)
+  assert.equal(isCollected(main(26)),true)
 })
 
 test('elapsed work sums partial seconds before rounding, excludes gaps and caps open runs', () => {

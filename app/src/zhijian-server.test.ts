@@ -9,6 +9,8 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { SessionSummary } from '../../shared/zhijian'
 
 const app = join(__dirname, '../dist/app.js')
 const access = { 'X-Zhijian': 'zhijian', 'Sec-Fetch-Site': 'same-origin' }
@@ -235,4 +237,52 @@ test('Zhijian build protects and refreshes both tree sources without writing to 
     verifyReadOnly()
   } finally { await stop() }
   verifyReadOnly()
+})
+
+test('conditional history polls follow new roots, appends and removals in both sources', {
+  skip: !existsSync(app) && 'Run pnpm run build first', timeout: 40000,
+}, async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'zhijian-poll-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const { url, stop } = await launch(home)
+  try {
+    const address = url + '/api/sessions'
+    const empty = await http(address)
+    assert.deepEqual(JSON.parse(empty.body), [])
+    const headers = { ...access, 'If-None-Match': empty.etag! }
+    async function until(accept: (rows: SessionSummary[]) => boolean) {
+      // Native notifications are asynchronous. Allow a full reconciliation
+      // interval if the OS coalesces the notifications for these two roots.
+      const deadline = Date.now() + 11000
+      do {
+        const res = await http(address, headers)
+        assert.ok(res.status === 304 || res.status === 200)
+        if (res.status === 200) {
+          const rows: SessionSummary[] = JSON.parse(res.body)
+          if (accept(rows)) {
+            headers['If-None-Match'] = res.etag!
+            return rows
+          }
+        }
+        await delay(60)
+      } while (Date.now() < deadline)
+      assert.fail('session list did not reflect the local change')
+    }
+    const codex = join(home, '.codex/sessions/2025/01/02/rollout-poll.jsonl')
+    const claude = join(home, '.claude/projects/project/poll.jsonl')
+    mkdirSync(dirname(codex), { recursive: true })
+    mkdirSync(dirname(claude), { recursive: true })
+    appendFileSync(codex, '{"type":"session_meta","payload":{"id":"poll"}}\n')
+    appendFileSync(claude, '{"type":"user","message":{"content":"fixture"}}\n')
+    const first = await until(rows => rows.length === 2)
+    assert.deepEqual(first.map(r => r.id).sort(), ['claude-poll','poll'])
+    const tabs = await Promise.all([http(address, headers), http(address, headers), http(address, headers)])
+    assert.ok(tabs.every(tab => tab.status === 304))
+    for (const path of [codex, claude]) appendFileSync(path, '{}\n')
+    await until(rows => rows.length === 2 && first.every(old =>
+      rows.some(row => row.id === old.id && row.updated > old.updated)))
+    for (const path of [codex, claude]) rmSync(path)
+    await until(rows => rows.length === 0)
+    assert.equal((await http(address, headers)).status, 304)
+  } finally { await stop() }
 })

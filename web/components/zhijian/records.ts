@@ -1,4 +1,4 @@
-import type { Member, TreeEvent } from '../../../shared/zhijian'
+import type { Member, Snapshot, TreeEvent } from '../../../shared/zhijian'
 import { clock } from './model'
 
 import { eventNames as labels } from './locale'
@@ -44,7 +44,7 @@ export function preciseTime(time: number, start: number) {
  * the receiver has already recorded the message. Neither proves reading.
  * No text, paths, IDs or caller-supplied failure strings enter this summary. */
 export function recipientEvidence(e: TreeEvent, recipient: Pick<Member, 'runs'> | undefined,
-  at: number, start: number): RecipientEvidence {
+  at: number, start: number, runtime?: Snapshot['runtime']): RecipientEvidence {
   if (e.type !== 'message' || !stamp(e.time) || !(e.time <= at)) return {}
   const result = outcome(e, at)
   const info: RecipientEvidence = {}
@@ -54,6 +54,8 @@ export function recipientEvidence(e: TreeEvent, recipient: Pick<Member, 'runs'> 
   const receipt = e.to && stamp(e.receivedAt) && e.receivedAt >= e.time && e.receivedAt <= at ? e.receivedAt : undefined
   if (result !== 'failed') info.receipt = receipt != null
     ? '接收端记录于 ' + since(receipt)
+    : !e.to ? '收件人待确认，无法核对接收记录'
+    : runtime === 'claude' ? '当前仅能核对发送端记录'
     : '暂无接收端记录'
   // Once a receipt exists it is the evidence. A later end of work does
   // not explain a delivered record and adds noise to every healthy row.

@@ -19,6 +19,7 @@ interface Props {
   playEnd: number
   advance: (at: number, delta: number) => number
   filter: Filter
+  checkReceipts: boolean
   setFilter: (f: Filter) => void
   step: (direction: -1 | 1) => void
   prev: boolean
@@ -47,7 +48,7 @@ function boundary(offset: number, duration: number) {
   }
 }
 
-function EventBar({ filter, setFilter, step, prev, next, current, hasPoint, openPoint, position,
+function EventBar({ filter, checkReceipts, setFilter, step, prev, next, current, hasPoint, openPoint, position,
   branch, clearBranch, skip, setSkip, playing, pointTime, range }: Props) {
   const caption = useId()
   const [full, short] = categories[filter]
@@ -57,7 +58,7 @@ function EventBar({ filter, setFilter, step, prev, next, current, hasPoint, open
     <label className="ef-event-filter" data-active={filter !== 'all'} title={full}>
       <span>{full}</span><span>{short}</span><Icon name="down" size={15} />
       <select aria-label={text.filter} value={filter} onChange={e => setFilter(e.target.value as Filter)}>
-        {Object.entries(categories).map(([key, [text]]) =>
+        {Object.entries(categories).map(([key, [text]]) => key === 'missing' && !checkReceipts ? null :
           <option key={key} value={key}>{key === 'missing' ? '　仅缺接收记录' : text}</option>)}
       </select>
     </label>

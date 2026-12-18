@@ -8,12 +8,12 @@ version="$(node -p 'require(process.argv[1]).version' "$root/package.json")"
 [[ "$target" == *.app && ! -e "$target" && -f "$root/app/dist/app.js" ]]
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-runtime=node-v24.21.0.pkg
-sha=9831a74b04c270a429bd5a240e37712c4fe229b02b032e18ff2e0702c17c20fd
+runtime=node-v24.24.0.pkg
+sha=da6b2823d4f2684b95e1073151cb21f7efa3ecacf03f0f0a7b179fc7f69cc0de
 if [[ -n "${ZHIJIAN_NODE_PKG:-}" ]]; then
   cp "$ZHIJIAN_NODE_PKG" "$tmp/$runtime"
 else
-  curl -qfsSL --proto '=https' --retry 2 "https://nodejs.org/dist/v24.21.0/$runtime" -o "$tmp/$runtime"
+  curl -qfsSL --proto '=https' --retry 2 "https://nodejs.org/dist/v24.24.0/$runtime" -o "$tmp/$runtime"
 fi
 (cd "$tmp" && echo "$sha  $runtime" | shasum -a 256 -c -)
 /usr/sbin/pkgutil --check-signature "$tmp/$runtime" >/dev/null
@@ -22,7 +22,7 @@ node="$tmp/expanded/$runtime/Payload/usr/local/bin/node"
 /usr/bin/codesign --verify --strict --all-architectures "$node"
 archs=" $(/usr/bin/lipo -archs "$node") "
 [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
-[[ "$("$node" --version)" == v24.21.0 ]]
+[[ "$("$node" --version)" == v24.24.0 ]]
 
 bundle="$tmp/枝间.app"
 contents="$bundle/Contents"
@@ -50,7 +50,7 @@ put CFBundleDisplayName '枝间'
 put CFBundleName '枝间'
 put CFBundleDevelopmentRegion zh_CN
 put CFBundleShortVersionString "$version"
-put CFBundleVersion '2'
+put CFBundleVersion '3'
 put CFBundleIconFile Zhijian.icns
 put CFBundlePackageType APPL
 put LSMinimumSystemVersion '13.5'

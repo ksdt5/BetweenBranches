@@ -219,7 +219,7 @@ function Scope({ sessions, data, status, onSession, onTurn, directory, settings,
       </div>
     </section>
     {!!data.warnings.length && <p className="ef-warning" role="status">
-      {hide ? '记录不完整，显示原文可查看详情。' : data.warnings.join('　')}
+      {data.warnings.join('。')}。
     </p>}
     <div className="ef-workspace" data-event-kind={point?.kind} data-event-time={point?.time}
       data-event-count={review.points.length} data-event-key={point && review.index} data-event-missing={point?.missing}>
@@ -227,8 +227,8 @@ function Scope({ sessions, data, status, onSession, onTurn, directory, settings,
         group={review.group} jumpMoment={review.jumpMoment}
         recentPoints={review.scoped ? review.points.slice(Math.max(0, review.index - 2), review.index + 1).reverse() : undefined}
         jumpPoint={review.jumpTo} start={range.start} selected={active?.id} preview={!search && active ? preview : undefined} choose={inspect} online={status === 'online'} />
-      {search ? <Search key={String(hide)} {...{members, names, events, at, hide}} start={range.start} choose={inspect} close={() => find(false)} /> :
-        active && <Details focusBranch={active.id !== data.id ? review.enter : undefined} focused={active.id === branch}
+      {search ? <Search runtime={data.runtime} key={String(hide)} {...{members, names, events, at, hide}} start={range.start} choose={inspect} close={() => find(false)} /> :
+        active && <Details runtime={data.runtime} focusBranch={active.id !== data.id ? review.enter : undefined} focused={active.id === branch}
           jumpRecord={review.jumpRecord} key={active.id + initialTab} member={active} titleBasis={reasons.get(active.id)} {...{members, names, events, at, hide, initialTab, highlight, previewMessage}} choose={inspect} start={range.start} />}
     </div>
     <Playback {...{range, value, set, playing, play, speed, setSpeed}} {...review.playback} />

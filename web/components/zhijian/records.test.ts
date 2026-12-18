@@ -89,7 +89,7 @@ test('a late start only becomes available after it occurs, even on a failed call
 test('unresolved addressees, absent ends and invalid stamps do not yield a fabricated chronology', () => {
   const e: TreeEvent = {...event, text:'private body', to:undefined, targetPath:'/private/target', receivedAt:40}
   const info = recipientEvidence(e, {runs:[{start:10, end:50}]}, Infinity, 0)
-  assert.equal(info.receipt, '暂无接收端记录')
+  assert.equal(info.receipt, '收件人待确认，无法核对接收记录')
   assert.match(info.activity!, /未知/)
   assert.doesNotMatch(JSON.stringify(info), /private|body|target/)
   for (const recipient of [undefined, {runs:[]}, {runs:[{start:NaN}]}, {runs:[{start:3, end:1}]}])
@@ -98,4 +98,13 @@ test('unresolved addressees, absent ends and invalid stamps do not yield a fabri
   assert.match(recipientEvidence(event, {runs:[{start:10, end:20, aborted:true}]}, Infinity, 0).activity!, /5 毫秒后中止/)
   assert.deepEqual(recipientEvidence({...event, time:NaN}, undefined, Infinity, 0), {})
   assert.deepEqual(recipientEvidence({...event, type:'tool'}, undefined, Infinity, 0), {})
+})
+
+test('sender-only records are distinct from a missing Codex receipt and a failed attempt', () => {
+  const send = {...event,status:'ok' as const}
+  const at = (e:TreeEvent) => recipientEvidence(e, {runs:[]}, Infinity, 0, 'claude').receipt
+  assert.equal(at(send),'当前仅能核对发送端记录')
+  assert.equal(at({...send,status:'failed'}),undefined)
+  assert.equal(at({...send,to:undefined}),'收件人待确认，无法核对接收记录')
+  assert.equal(recipientEvidence(send, {runs:[]}, Infinity, 0, 'codex').receipt,'暂无接收端记录')
 })

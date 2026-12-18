@@ -66,6 +66,14 @@ test('seek and rewind gate each receipt, tool result and failure on its own cloc
   assert.equal(fail(29).hits.length,0)
 })
 
+test('Claude message search never reports an unavailable check as a missing receipt', () => {
+  for (const hide of [true,false]) {
+    const search = recordIndex(hide,0,'claude')([send],members,names,Infinity)
+    assert.equal(search('暂无接收端记录',4).hits.length,0)
+    assert.equal(search('仅能核对发送端',4).hits.length,1)
+  }
+})
+
 test('same ID on refresh, updated receiver runs, restarts and alias edits are visible', () => {
   const index = recordIndex(true,0)
   const runs = person([{start:1,end:22,finalAnswer:{start:8,end:20,recordedAt:42}}])

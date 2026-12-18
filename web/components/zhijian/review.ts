@@ -39,7 +39,8 @@ export function caption(p: Point, names: Map<string,string>) {
 
 export function useReview({ data, at, start, duration, names, marker, initialBranch,
     initialFilter, playing, play, set, inspect }: Input) {
-  const [filter, change] = useState<Filter>(initialFilter ?? 'all')
+  const checkReceipts = data.runtime !== 'claude'
+  const [filter, change] = useState<Filter>(!checkReceipts && initialFilter === 'missing' ? 'all' : initialFilter ?? 'all')
   const [branch, focus] = useState(initialBranch)
   const [skip, setSkip] = useState(false)
   const group = useMemo(() => branch && data.members.some(m => m.id === branch)
@@ -124,7 +125,7 @@ export function useReview({ data, at, start, duration, names, marker, initialBra
   const position = at === Infinity ? String(points.length) + ' 条' : '第 ' + (index + 1) + ' 条'
   return {
     group, branch, enter, filter, point, points, index, jumpMoment, jumpRecord, jumpTo, scoped,
-    playback: { filter, setFilter, step, prev:!!prev, next:!!next, current, hasPoint:!!point,
+    playback: { filter, checkReceipts, setFilter, step, prev:!!prev, next:!!next, current, hasPoint:!!point,
       openPoint, pointTime:point?.time, position: index < 0 ? '0 条' : position,
       branch: group && branch ? (names.get(branch) || '所选成员') : undefined,
       clearBranch: () => enter(), skip, setSkip, advance:tick, min, playStart, playEnd },

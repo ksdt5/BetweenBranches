@@ -5,7 +5,7 @@ import { layout, route, type LiveMember } from './model'
 import { actions } from './motion'
 import { actionLabel, nodeAction } from './semantics'
 import type { Filter, Point } from './events'
-import type { Moment } from './activity'
+import { isCollected, type Moment } from './activity'
 import { Deliveries, Feedback, useDelivery } from './delivery'
 import { Journal, Brief, durationLabel, type Summary } from './brief'
 
@@ -197,16 +197,19 @@ export function Graph({ target, group, branch, filter, jumpMoment, jumpPoint, re
             const compact = scene.compact || scene.pitch < 136
             const elapsed = !main && durationLabel(insight?.seconds ?? 0, compact)
             const working = member.stateCode === 'working'
-            const collected = main && !!insight?.dispatched && insight.dispatched === insight.returned && !insight.awaitingFollowup
+            const collected = main && !!insight && isCollected(insight)
             const state = !p.parent && !main ? '上级待确认'
               : collected ? '已收齐 ' + insight.handoffs + ' 份'
-              : main && working && insight?.dispatched ? '已派出 ' + insight.dispatched + ' 人' : member.state
+              : main && working && insight?.expected
+                ? (insight.expected === insight.dispatched ? '已派出 ' : '已分工 ') + insight.expected + ' 人'
+                : member.state
             const caption = nodeAction(code, collected, compact && !main, scene.compact)
             const folded = collapsed.has(p.id)
             return <div key={p.id} className="ef-node" style={{
               left: p.x, top: p.y, height: scene.anchor * 2 - 7,
               width: main && (direct > 1 || scene.points.size === 1) ? (scene.compact ? 170 : 214) : Math.min(192, scene.pitch - 5),
             }} data-dispatched={insight?.dispatched} data-returned={insight?.returned} data-handoffs={insight?.handoffs}
+              data-expected={insight?.expected} data-settled={insight?.settled}
               data-collected={collected} data-acknowledge={feedback.get(p.id)?.handoff}
               data-branch={!!direct} data-root={main} data-action-code={code} data-state={member.stateCode} data-action={action} data-compact={compact} data-mini={scene.compact} data-active={working}
               data-path={path.has(p.id) || branch === p.id} data-in-group={group?.has(p.id)}

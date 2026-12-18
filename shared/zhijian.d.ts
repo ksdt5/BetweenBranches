@@ -29,6 +29,7 @@ export interface Member {
 }
 export interface TreeEvent {
   actionCode?: string; mirrored?: boolean; coordination?: boolean
+  unconfirmedDispatch?: boolean // no attributable child, pending until any failure becomes visible
   id?: string; receivedAt?: number; action?: string; failure?: string; status?: 'ok'|'failed'|'pending'|'unknown'
   type: 'spawn'|'failed'|'message'|'return'|'tool'|'work'|'followup'
   time: number; from: string; to?: string; text: string

@@ -1,6 +1,6 @@
 import { dateTime, tabs, type Tab } from './locale'
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { TreeEvent } from '../../../shared/zhijian'
+import type { Snapshot, TreeEvent } from '../../../shared/zhijian'
 import { Icon } from './icons'
 import { Rename } from '../rename'
 import { clock, number, type LiveMember } from './model'
@@ -22,6 +22,7 @@ export function Usage({ input, cached, cacheUnknown, output, samples, partial }:
 }
 
 interface Props {
+  runtime: Snapshot['runtime']
   focusBranch?: (id?:string) => void
   focused: boolean
   jumpRecord: (e:TreeEvent) => void
@@ -39,7 +40,7 @@ interface Props {
   choose: (id?: string) => void
 }
 
-export function Details({ focusBranch, focused, jumpRecord, member: m, members, titleBasis, names, events, start, at, hide, choose, initialTab, highlight, previewMessage }: Props) {
+export function Details({ runtime, focusBranch, focused, jumpRecord, member: m, members, titleBasis, names, events, start, at, hide, choose, initialTab, highlight, previewMessage }: Props) {
   const [tab, setTab] = useState(initialTab)
   const [count, setCount] = useState(40)
   const hit = useRef<HTMLElement>(null)
@@ -57,7 +58,8 @@ export function Details({ focusBranch, focused, jumpRecord, member: m, members, 
   const list = tab === 'messages' ? messages : tab === 'tools' ? tools : records
   const index = highlight ? list.findIndex(e => e.id === highlight) : -1
   const shown = index < 0 ? count : Math.max(count, list.length - index + 5)
-  const lastReturn = records.findLast(e => e.type === 'return' && e.from === m.id)
+  const lastReturn = records.findLast(e => e.type === 'return' && e.from === m.id && e.to === m.parentId &&
+    !e.error && !e.failure && (e.status == null || e.status === 'ok') && (e.end ?? e.time) <= at)
   const work = records.findLast(e => e.type === 'work' && e.from === m.id)
   const sent = messages.filter(e => outcome(e, at) === 'ok')
   const fromCount = sent.filter(e => e.from === m.id).length
@@ -72,7 +74,7 @@ export function Details({ focusBranch, focused, jumpRecord, member: m, members, 
     {exact ? preciseTime(ms, start) : clock(ms - start)}
   </time>
   const evidence = (e: TreeEvent) => {
-    const info = recipientEvidence(e, e.to ? members.get(e.to) : undefined, at, start)
+    const info = recipientEvidence(e, e.to ? members.get(e.to) : undefined, at, start, runtime)
     const perspective = (line: string) => e.to === m.id ? line.replaceAll('对方', '接收方') : line
     return <>
       {info.result && <small>{info.result}</small>}
@@ -124,7 +126,8 @@ export function Details({ focusBranch, focused, jumpRecord, member: m, members, 
       </> : <>
         {tab === 'messages' && <small>发出 {fromCount} 次 · 发往此成员 {toCount} 次
           {errors > 0 && <> · 失败 {errors} 次</>}{uncertain > 0 && <> · 待确认 {uncertain} 次</>}
-          <br/>按发送调用的结果统计，无法判断是否已读。时差从发起调用时算起。</small>}
+          <br/>{runtime === 'claude' ? '仅统计发送调用，无法确认对方是否收到或已读。'
+            : '接收记录不能证明已读，缺少记录也不能判定发送失败。'}时差从发起调用时算起。</small>}
         {list.length === 0 && <small>暂时没有{tabs[tab]}。</small>}
         {list.slice(-shown).reverse().map((e, index) => <section key={e.id || list.length - index}
           ref={highlight && e.id === highlight ? hit : undefined} data-match={!!highlight && e.id === highlight}

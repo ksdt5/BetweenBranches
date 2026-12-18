@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { TreeEvent } from '../../../shared/zhijian'
+import type { Snapshot, TreeEvent } from '../../../shared/zhijian'
 import { Icon } from './icons'
 import type { LiveMember } from './model'
 import { clock, tabs, text, type Tab } from './locale'
@@ -7,6 +7,7 @@ import { recordIndex } from './search-index'
 import './search.css'
 
 interface Props {
+  runtime: Snapshot['runtime']
   members: Map<string, LiveMember>
   names: Map<string,string>
   events: TreeEvent[]
@@ -17,10 +18,10 @@ interface Props {
   close: () => void
 }
 
-export function Search({members, names, events, start, at, hide, choose, close}: Props) {
+export function Search({runtime, members, names, events, start, at, hide, choose, close}: Props) {
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(40)
-  const index = useMemo(() => recordIndex(hide,start), [hide,start])
+  const index = useMemo(() => recordIndex(hide,start,runtime), [hide,start,runtime])
   const search = useMemo(() => index(events,members,names,at), [index,events,members,names,at])
   const { term, people, hits, more } = search(query,limit)
   return <aside className="ef-details ef-search" aria-label={text.search}>

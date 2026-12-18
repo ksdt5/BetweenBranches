@@ -5,6 +5,7 @@ import type { Member, Snapshot, TitleChange, TreeEvent, Usage } from './zhijian'
 import { actionCode, isCoordination, isMirrored, legacyAction } from './zhijian-action'
 import { applyStructuralNames } from '../extension/src/zhijian-labels'
 import { controlledDuty } from '../extension/src/zhijian-titles'
+import { privateWarnings } from '../extension/src/zhijian-warnings'
 
 const failures = new Set([
   '达到并发上限','调用时未找到活跃的目标代理','发送时对方尚未启动','调用已中止',
@@ -67,6 +68,7 @@ function safeEvent(e:TreeEvent):TreeEvent {
     actionCode:tool ? actionCode(e) : undefined,
     mirrored:tool && isMirrored(e) || undefined,
     coordination:tool && isCoordination(e) || undefined,
+    unconfirmedDispatch:tool && e.unconfirmedDispatch === true || undefined,
   }
 }
 
@@ -82,6 +84,6 @@ export function privateTree(data:Snapshot):Snapshot {
     })),
     members,events:data.events.filter(e=>kinds.has(e.type) && identity(e.from)).map(safeEvent),
     start:num(data.start)!,end:num(data.end)!,
-    warnings:data.warnings.length ? ['记录不完整'] : [],
+    warnings:privateWarnings(data.warnings),
   }
 }

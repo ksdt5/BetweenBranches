@@ -1,5 +1,8 @@
 import { ZhijianCatalog } from './zhijian-catalog'
+import { DirectoryScan } from './zhijian-scan'
+import { fingerprint, readLines } from './zhijian-lines'
 import { applyStructuralNames } from '../extension/src/zhijian-labels'
+import { warning } from '../extension/src/zhijian-warnings'
 /**
  * Read-only Claude Code adapter for the standalone tree. The index contains
  * only file identities and revisions. A separate background catalog distills
@@ -18,6 +21,7 @@ const str = (v: unknown) => typeof v === 'string' ? v : ''
 const key = (v: unknown) => /^[\w.-]{1,128}$/.test(str(v)) ? str(v) : undefined
 const num = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined
 const root = '@main'
+const RECENT_MS = 10 * 60 * 1000
 const toolNames: Record<string, string> = {
   Read:'读取文件', Edit:'编辑文件', Write:'写入文件', Bash:'执行命令', Grep:'搜索文本',
   Glob:'查找文件', Agent:'派出子代理', Task:'派出子代理', Workflow:'执行工作流',
@@ -36,6 +40,15 @@ interface Group {
   files: Map<string, Source>
   extras: Map<string, Source>
   signature: string
+  recheckAt?: number
+}
+// The UI only requests a new tree when its list revision changes. A recent
+// transcript with no ending can lose its inferred live state without a write.
+function expire(group: Group, now: number) {
+  if (group.recheckAt != null && now >= group.recheckAt) {
+    group.summary.updated++
+    group.recheckAt = undefined
+  }
 }
 async function children(dir: string) {
   return readdir(dir, {withFileTypes:true}).catch(() => [])
@@ -50,8 +63,17 @@ async function source(path: string, workflow?: string): Promise<Source | undefin
 async function index(directory: string, old: Map<string,Group>) {
   const groups = new Map<string,Group>()
   const folders: [string,string][] = []
-  function add(map: Map<string,Source>, name: string, file?: Source) {
-    if (file && file.stat.mtimeMs >= (map.get(name)?.stat.mtimeMs ?? -1)) map.set(name,file)
+  // Bound concurrent file metadata requests, then apply them in directory
+  // order. A slow stat must not change the winner for equal timestamps.
+  const pending: Promise<{ map: Map<string,Source>; name: string; file?: Source }>[] = []
+  async function flush() {
+    for (const { map, name, file } of await Promise.all(pending.splice(0))) {
+      if (file && file.stat.mtimeMs >= (map.get(name)?.stat.mtimeMs ?? -1)) map.set(name,file)
+    }
+  }
+  async function add(map: Map<string,Source>, name: string, path: string, workflow?: string) {
+    pending.push(source(path,workflow).then(file => ({ map, name, file })))
+    if (pending.length === 16) await flush()
   }
   for (const project of await children(directory)) {
     if (!project.isDirectory()) continue
@@ -64,7 +86,7 @@ async function index(directory: string, old: Map<string,Group>) {
       if (!groups.has(id)) groups.set(id, {
         summary:{id, runtime:'claude', members:1, updated:0}, files:new Map(), extras:new Map(), signature:'',
       })
-      add(groups.get(id)!.files, root, await source(join(dir,entry.name)))
+      await add(groups.get(id)!.files, root, join(dir,entry.name))
     }
   }
   async function visit(group: Group, dir: string, workflow?: string) {
@@ -76,7 +98,7 @@ async function index(directory: string, old: Map<string,Group>) {
       }
       const match = /^agent-([\w-]+)\.(meta\.json|jsonl)$/.exec(entry.name)
       if (!entry.isFile() || !match) continue
-      add(match[2] === 'meta.json' ? group.extras : group.files,match[1],await source(path,workflow))
+      await add(match[2] === 'meta.json' ? group.extras : group.files,match[1],path,workflow)
     }
   }
   // Worktree moves can split a main file and its children across projects.
@@ -86,6 +108,7 @@ async function index(directory: string, old: Map<string,Group>) {
     const dir = join(path,'subagents')
     if ((await lstat(dir).catch(() => undefined))?.isDirectory()) await visit(group,dir)
   }
+  await flush()
   for (const [id,g] of groups) {
     if (!g.files.has(root)) { groups.delete(id); continue }
     const files = [...g.files.values(), ...g.extras.values()]
@@ -95,6 +118,7 @@ async function index(directory: string, old: Map<string,Group>) {
     g.summary.updated = Math.max(...files.map(f => Math.floor(f.stat.mtimeMs)),
       (previous?.summary.updated ?? 0) + Number(changed))
     g.summary.members = changed ? g.files.size : previous.summary.members
+    if (!changed) g.recheckAt = previous.recheckAt
   }
   return groups
 }
@@ -127,6 +151,7 @@ class Ledger {
   first = Infinity
   last = -Infinity
   ended = 0
+  readonly starts: number[] = []
   model?: string
   partial = false
   meta: Meta = {}
@@ -164,6 +189,9 @@ class Ledger {
       }
       if (raw.type === 'attachment') return
     }
+    // Keep only the timestamps at possible turn boundaries. An explicit
+    // resume and a previous return are both required to split a child run.
+    if (this.ended && this.last === this.ended && time > this.ended) this.starts.push(time)
     this.first = Math.min(this.first,time)
     this.last = Math.max(this.last,time)
     this.meta.call ||= key(raw.parentToolUseID || raw.parentToolUseId)
@@ -223,47 +251,36 @@ class Ledger {
   }
 }
 
-interface RecordCache { file: Source; offset: number; boundary: string; ledger: Ledger }
+interface RecordCache { file: Source; offset: number; boundary: string; ledger: Ledger; skipped: boolean }
 const mode = constants.O_RDONLY | constants.O_NOFOLLOW
 async function read(file: Source, old?: RecordCache): Promise<RecordCache> {
   if (old?.file.revision === file.revision) return old
   const handle = await open(file.path,mode)
   try {
     const stat = await handle.stat()
-    if (!stat.isFile() || stat.ino !== file.stat.ino || stat.size < file.stat.size) throw new Error('记录正在更新')
-    const boundary = async (offset: number) => {
-      const bytes = Buffer.alloc(Math.min(128,offset))
-      await handle.read(bytes,0,bytes.length,offset-bytes.length)
-      return createHash('sha256').update(bytes).digest('hex')
+    if (!stat.isFile() || stat.dev !== file.stat.dev || stat.ino !== file.stat.ino || stat.size < file.stat.size) {
+      throw new Error('记录正在更新')
     }
-    const resume = old && old.file.stat.ino === stat.ino && old.file.path === file.path &&
-      old.file.stat.size < file.stat.size && old.boundary === await boundary(old.offset)
-    const ledger = resume ? old.ledger : new Ledger()
-    let offset = resume ? old.offset : 0
-    if (offset < file.stat.size) {
-      const stream = handle.createReadStream({start:offset,end:file.stat.size-1,autoClose:false,encoding:'utf8'})
-      let pending = ''
-      for await (const chunk of stream) {
-        const lines = (pending + chunk).split('\n')
-        pending = lines.pop()!
-        for (const line of lines) {
-          if (!line.trim()) continue
-          try { ledger.push(obj(JSON.parse(line))) } catch { ledger.partial = true }
-        }
-      }
-      offset = file.stat.size
-      if (pending.trim()) {
-        try { ledger.push(obj(JSON.parse(pending))) }
-        catch { offset -= Buffer.byteLength(pending) }
-      }
+    const resume = old && old.file.stat.dev === stat.dev && old.file.stat.ino === stat.ino &&
+      old.file.path === file.path && old.file.stat.size < file.stat.size &&
+      old.boundary === await fingerprint(handle, old.offset)
+    const state: RecordCache = resume ? { ...old, file } : {
+      file, ledger: new Ledger(), offset: 0, boundary: '', skipped: false,
     }
-    return {file,ledger,offset,boundary:await boundary(offset)}
+    await readLines(handle, file.stat.size, state, line => {
+      if (!line.trim()) return
+      try { state.ledger.push(obj(JSON.parse(line))) } catch { state.ledger.partial = true }
+    })
+    if (state.skipped) state.ledger.partial = true
+    state.boundary = await fingerprint(handle, state.offset)
+    return state
   } finally { await handle.close() }
 }
 
 interface Agent {
   name:string; ledger:Ledger; meta:Meta; workflow?:string
   parent?:string; dispatch?:Call; returned?:Result
+  resumes?: { previous:Result; start?:number }[]
 }
 function project(group: Group, agents: Map<string,Agent>): Snapshot {
   const id = group.summary.id
@@ -278,7 +295,7 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
   }
   function attach(child:Agent, parent:string) {
     if (child.name === root || child.name === parent) return
-    if (child.parent && child.parent !== parent) { child.parent = undefined; warnings.add('上级记录存在冲突'); return }
+    if (child.parent && child.parent !== parent) { child.parent = undefined; warnings.add(warning.parentConflict); return }
     child.parent = parent
   }
   const launches = new Map<string,string>()
@@ -308,11 +325,14 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
       const result = a.ledger.outputs.get(c.id), note = a.ledger.notices.get(c.id)
       const failure = result?.failure
       const status = failure ? 'failed' : result ? 'ok' : a.ledger.ended >= c.time ? 'unknown' : 'pending'
-      const action = Object.hasOwn(toolNames,c.name) ? '正在' + toolNames[c.name] : '正在调用工具'
+      const action = isDispatch(c.name) && c.target ? '正在追加任务' :
+        Object.hasOwn(toolNames,c.name) ? '正在' + toolNames[c.name] : '正在调用工具'
       const info = {time:c.time,from,id:c.id,end:result?.time,status:status as TreeEvent['status'],failure,error:!!failure}
-      events.push({...info,type:'tool',tool:c.name,action,text:action})
+      const tool: TreeEvent = {...info,type:'tool',tool:c.name,action,text:action}
+      events.push(tool)
       if (!isDispatch(c.name)) continue
       if (failure) {
+        tool.unconfirmedDispatch = true
         events.push({...info,type:'failed',text:failure})
         continue
       }
@@ -320,7 +340,11 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
       const linked = [...agents.values()].filter(t => t.meta.call === c.id)
       const name = result?.agent || inline?.agent || (linked.length === 1 ? linked[0].name : undefined) ||
         note?.agent || c.target || ((inline || result || note) ? 'launch-' + c.id : undefined)
-      if (!name || name === a.name) { warnings.add('部分派出尚待确认'); continue }
+      if (!name || name === a.name || (!agents.has(name) && !result && !inline && !note)) {
+        warnings.add(warning.pending)
+        tool.unconfirmedDispatch = true
+        continue
+      }
       let child = agents.get(name)
       if (!child) {
         child = {name,ledger:inline?.facts ?? new Ledger(),meta:{}}
@@ -330,6 +354,11 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
       if (!c.target) attach(child,a.name)
       child.dispatch ??= c
       const returned = note ?? (result?.async ? undefined : result)
+      if (c.target === name && child.returned && child.returned.time <= c.time) {
+        const start = child.ledger.starts.find(t => t >= c.time && (!returned || t <= returned.time))
+        child.resumes ??= []
+        child.resumes.push({previous:child.returned, start})
+      }
       child.returned = returned
       events.push({...info,type:c.target ? 'followup' : 'spawn',to:memberId(name),
         text:c.description ?? child.meta.description ?? (c.target ? '继续任务' : '派出子代理')})
@@ -348,7 +377,7 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
       const recipient = target && (agents.has(target) ? target : target === id.slice(7) ? root :
         names && names.size === 1 ? [...names][0] : undefined)
       const result = a.ledger.outputs.get(call.id)
-      if (!recipient) warnings.add('部分消息未确认收件人')
+      if (!recipient) warnings.add(warning.recipient)
       events.push({type:'message',from:memberId(a.name),to:recipient ? memberId(recipient) : undefined,
         id:call.id,time:call.time,end:result?.time,error:!!result?.failure,failure:result?.failure,
         status:result?.failure ? 'failed' : result?.ok ? 'ok' :
@@ -356,21 +385,29 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
     }
   }
 
-  let start = Infinity, end = -Infinity
+  const now = Date.now()
+  expire(group,now)
+  let start = Infinity, end = -Infinity, recheckAt = Infinity
   const members: Member[] = []
   for (const a of agents.values()) {
     const {ledger,meta,name,returned,dispatch} = a
-    const first = Number.isFinite(ledger.first) ? ledger.first : dispatch?.time
+    let first = Number.isFinite(ledger.first) ? ledger.first : dispatch?.time
     const last = Math.max(ledger.last,returned?.time ?? 0)
     if (first != null) start = Math.min(start,first)
     end = Math.max(end,last)
     const finished = returned?.time ?? (ledger.ended && ledger.ended >= ledger.last ? ledger.ended : undefined)
     const runs: Member['runs'] = []
+    for (const resume of a.resumes ?? []) {
+      if (first != null && resume.previous.time >= first)
+        runs.push({start:first,end:resume.previous.time,aborted:!!resume.previous.failure})
+      first = resume.start
+    }
     if (first != null && finished != null && finished >= first) {
       runs.push({start:first,end:finished,aborted:!!returned?.failure})
-    } else if (first != null && meta.finished !== true && (meta.finished === false || Date.now() - Math.max(first,last) < 600000)) {
+    } else if (first != null && meta.finished !== true && (meta.finished === false || now - Math.max(first,last) < RECENT_MS)) {
       runs.push({start:first})
-    } else warnings.add('部分记录没有可靠的起止时间')
+      if (meta.finished == null) recheckAt = Math.min(recheckAt,Math.max(first,last)+RECENT_MS)
+    } else warnings.add(warning.timing)
     const usage: Usage[] = []
     let input = 0, cached = 0, output = 0, cacheUnknown = false
     for (const sample of [...ledger.bills.values()].sort((a,b) => a.time-b.time)) {
@@ -385,7 +422,7 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
     while (p && !seen.has(p)) { seen.add(p); p = agents.get(p)?.parent }
     if (p) a.parent = undefined
     const missing = name !== root && (!a.parent || !agents.has(a.parent))
-    if (missing) warnings.add('部分成员的上级待确认')
+    if (missing) warnings.add(warning.parent)
     const label = dispatch?.description || meta.description
     members.push({
       id:memberId(name), parentId:a.parent ? memberId(a.parent) : undefined, missing,
@@ -394,7 +431,8 @@ function project(group: Group, agents: Map<string,Agent>): Snapshot {
       runs,usage,partial:ledger.partial || cacheUnknown || !usage.length,
     })
   }
-  if (members.some(m=>m.partial)) warnings.add('部分用量记录不完整')
+  group.recheckAt = Number.isFinite(recheckAt) ? recheckAt : undefined
+  if (members.some(m=>m.partial)) warnings.add(warning.usage)
   if (!Number.isFinite(start)) start = group.summary.updated
   const order = (m:Member) => m.id === id ? -1 : m.runs[0]?.start ?? Infinity
   members.sort((a,b) => order(a)-order(b) || a.id.localeCompare(b.id))
@@ -422,29 +460,42 @@ export class ZhijianClaude {
   private cache = new Map<string,Map<string,RecordCache>>()
   private queue = Promise.resolve()
   private disposed = false
-  constructor(private readonly directory = join(homedir(),'.claude','projects')) {}
+  private readonly directoryScan: DirectoryScan
+  constructor(private readonly directory = join(homedir(),'.claude','projects')) {
+    this.directoryScan = new DirectoryScan(directory)
+  }
 
-  private run<T>(fn:()=>Promise<T>) {
+  private scan = async () => {
+    const groups = await index(this.directory,this.groups)
+    if (this.disposed) throw new Error('会话索引已关闭')
+    this.groups = groups
+    for (const id of this.cache.keys()) if (!groups.has(id)) this.cache.delete(id)
+  }
+
+  private run<T>(fn:()=>Promise<T>, conditional = false) {
     const result = this.queue.then(async () => {
       if (this.disposed) throw new Error('会话索引已关闭')
-      const groups = await index(this.directory,this.groups)
+      await this.directoryScan.refresh(this.scan,conditional)
       if (this.disposed) throw new Error('会话索引已关闭')
-      this.groups = groups
-      for (const id of this.cache.keys()) if (!groups.has(id)) this.cache.delete(id)
       return fn()
     })
     this.queue = result.then(()=>{},()=>{})
     return result
   }
-  list(): Promise<SessionSummary[]> {
-    return this.run(async()=>[...this.groups.values()].map(g=>({...g.summary}))
-      .sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id)))
+  list(conditional = false): Promise<SessionSummary[]> {
+    return this.run(async()=>{
+      const now = Date.now()
+      return [...this.groups.values()].map(g=>{
+        expire(g,now)
+        return {...g.summary}
+      }).sort((a,b)=>b.updated-a.updated || a.id.localeCompare(b.id))
+    },conditional)
   }
-  async catalogList():Promise<SessionSummary[]> {
+  async catalogList(conditional = false):Promise<SessionSummary[]> {
     const rows = await this.run(async()=>{
       return [...this.groups.values()].map(g=>({summary:{...g.summary},file:g.files.get(root)}))
         .sort((a,b)=>b.summary.updated-a.summary.updated || a.summary.id.localeCompare(b.summary.id))
-    })
+    },conditional)
     return this.directoryNames.list(rows)
   }
 
@@ -466,6 +517,7 @@ export class ZhijianClaude {
         }})
       }
       const result = project(group,agents)
+      if ([...next.values()].some(record => record.skipped)) result.warnings.push(warning.oversized)
       if (this.disposed) throw new Error('会话索引已关闭')
       this.cache.set(id,next)
       if (this.cache.size > 3) this.cache.delete(this.cache.keys().next().value!)
@@ -475,6 +527,7 @@ export class ZhijianClaude {
   }
   dispose() {
     this.disposed = true
+    this.directoryScan.dispose()
     this.directoryNames.dispose()
     this.cache.clear()
     this.groups.clear()

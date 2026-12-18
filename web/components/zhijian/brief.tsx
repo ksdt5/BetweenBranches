@@ -35,20 +35,23 @@ function contactLabel(info: Insight, names: Names, compact: boolean) {
 
 export function Brief({ main, names, info, compact, mini, collected }: BriefProps) {
   if (!info) return null
-  const { dispatched, returned, tools, searches, sent, received } = info
+  const { dispatched, expected, settled, returned, tools, searches, sent, received } = info
   const contact = contactLabel(info, names, compact)
   const letters = [sent && '发信 ' + sent, received && '收信 ' + received].filter(Boolean).join(' · ')
-  const progress = info.awaitingFollowup ? '追加任务待交回' : dispatched ? '收回 ' + returned + ' / ' + dispatched : returned ? '收回 ' + returned + ' 份' : ''
+  const progress = info.awaitingFollowup ? '追加任务待交回'
+    : info.unconfirmed ? (returned ? returned + ' 人已交回' : '分工待确认')
+    : expected ? '收回 ' + settled + ' / ' + expected : ''
   const calls = tools ? '调用工具 ' + tools + ' 次' : ''
   const effort = searches ? '搜索 ' + searches + ' 次' : calls
-  const handover = info.latest?.kind === 'return' && info.latest.to ? '已交回' + (names.get(info.latest.to) ?? '上级') : ''
+  const handover = !info.reopened && info.latest?.kind === 'return' && info.latest.to
+    ? '已交回' + (names.get(info.latest.to) ?? '上级') : ''
   let first = '', second = ''
   if (main) {
     first = [!collected && progress, letters].filter(Boolean).join(' · ')
     if (collected && info.handoffs > returned) first = returned + ' 人交回 ' + info.handoffs + ' 次'
-    if (collected && !first) first = '派出 ' + dispatched + ' 人'
+    if (collected && !first) first = (expected === dispatched ? '派出 ' : '分工 ') + expected + ' 人'
     if (!first) first = effort
-  } else if (dispatched || returned) {
+  } else if (expected || returned) {
     first = [progress, sent && !compact && '发信 ' + sent].filter(Boolean).join(' · ')
     second = contact || effort
   } else if (tools) {

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { identifyDuty, turnTitle } from './zhijian-titles'
 import { activity } from './zhijian-actions'
 import { applyStructuralNames } from './zhijian-labels'
+import { warning } from './zhijian-warnings'
 
 type Data = Record<string, unknown>
 const obj = (v: unknown): Data => v && typeof v === 'object' ? v as Data : {}
@@ -425,9 +426,7 @@ export function project(files: ZhijianRollout[], rootId: string, turn?: string):
   const attempts = new Map(dispatches.map(d => [d.call,d]))
   const inScope = new Set<Run>()
   const warnings = new Set<string>()
-  const unresolved = '部分派出记录还没有对应的成员文件'
-  const orphan = '部分成员的上级待确认'
-  if (root.parentId || root.depth) warnings.add(orphan)
+  if (root.parentId || root.depth) warnings.add(warning.parent)
   const scopes = new Map(main.map(r => [r.id, new Set<string>()]))
   const resolving = new Set<Run>()
   function scopeOf(r: Run): string | undefined {
@@ -455,7 +454,7 @@ export function project(files: ZhijianRollout[], rootId: string, turn?: string):
       const scope = scopeOf(r)
       if (scope && file !== root) scopes.get(scope)?.add(file.id)
       if (active(r)) { included.add(file.id); inScope.add(r) }
-      if (!scope) warnings.add('有成员未能确认所属轮次，可切换到整个会话查看')
+      if (!scope) warnings.add(warning.turn)
     }
     if (!list.length && (selected === 'all' || main.length === 1)) included.add(file.id)
   }
@@ -530,20 +529,23 @@ export function project(files: ZhijianRollout[], rootId: string, turn?: string):
       // Missing results are pending only while the owning task is alive.
       // An end without a result caps playback but does not imply success.
       const toolEnd = inline ? time : result?.time ?? run.end
+      const unconfirmedDispatch = !!d && !d.child
+      if (unconfirmedDispatch && !result) warnings.add(warning.pending)
       events.push({type:'tool', id:eventId(from,'tool',c.id), time, from, text:c.tool, tool:c.tool,
-        action:c.action, status:toolStatus, failure, end:toolEnd, error:toolStatus === 'failed'})
+        action:c.action, status:toolStatus, failure, end:toolEnd, error:toolStatus === 'failed',
+        ...(unconfirmedDispatch ? {unconfirmedDispatch:true} : {})})
       if (d) {
         if (result?.error) {
           events.push({type:'failed', id:eventId(from,'spawn',c.id), time:result.time, from, targetPath:d.path, error:true, failure:result.failure,
             text:result.limit ? '达到并发上限，派出失败' : '派出失败'})
         } else if (d.child || result) {
-          if (!d.child) warnings.add(unresolved)
+          if (!d.child) warnings.add(warning.dispatch)
           events.push({type:'spawn', id:eventId(from,'spawn',c.id), time, from, to:d.child?.id, targetPath:d.path,
             text:c.text || (d.child ? '派出任务' : '等待成员记录')})
         }
       } else if (message) {
         if (to && !result?.error) included.add(to)
-        if (!to) warnings.add('有消息的接收方待确认')
+        if (!to) warnings.add(warning.recipient)
         const type = c.tool === 'followup_task' ? 'followup' : 'message'
         const event: TreeEvent = {type, id:eventId(from,type,c.id), time, from, to, end:result?.time, status,
           targetPath:c.name, error:result?.error, failure, text:c.text || '未记录正文'}
@@ -603,7 +605,7 @@ export function project(files: ZhijianRollout[], rootId: string, turn?: string):
       return {start, end, aborted, ...(finalAnswer ? {finalAnswer} : {})}
     })
     const missing = !!parentId && !included.has(parentId) || (!parentId && file !== root)
-    if (missing) warnings.add(orphan)
+    if (missing) warnings.add(warning.parent)
     const notes = work(list)
     const task = assignment && assignment !== encrypted ? assignment :
       [assignment === encrypted ? '分工原文已加密。' : '', notes[0] ? '工作说明 · ' + notes[0] : ''].join('')
@@ -647,7 +649,7 @@ export function project(files: ZhijianRollout[], rootId: string, turn?: string):
       member.titles = titles
     }
     scopedUsage(all,inScope,member)
-    if (member.partial) warnings.add('部分用量缺少起始基准，仅统计可核实的增量')
+    if (member.partial) warnings.add(warning.baseline)
     members.push(member)
     if (parentId) for (const [i,r] of list.entries()) {
       const end = r.end

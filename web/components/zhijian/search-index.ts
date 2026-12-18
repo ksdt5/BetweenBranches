@@ -1,4 +1,4 @@
-import type { Member, TreeEvent } from '../../../shared/zhijian'
+import type { Member, Snapshot, TreeEvent } from '../../../shared/zhijian'
 import { foldSearch, tabs, type Tab } from './locale'
 import { describe, outcome, recipientEvidence } from './records'
 
@@ -24,7 +24,7 @@ interface Entry {
 // A search panel owns its index. Changing privacy mode or the playback
 // origin drops it. Replacing a server snapshot gives us new event identities,
 // so late evidence and even corrections to an existing ID are re-evaluated.
-export function recordIndex(hide: boolean, start: number) {
+export function recordIndex(hide: boolean, start: number, runtime?: Snapshot['runtime']) {
   const cache = new WeakMap<TreeEvent, Entry>()
 
   function entry(e: TreeEvent, sender: string, target: string, person: Person | undefined, at: number) {
@@ -51,7 +51,7 @@ export function recordIndex(hide: boolean, start: number) {
       }
     }
     const tab: Tab = e.type === 'message' ? 'messages' : e.type === 'tool' ? 'tools' : 'records'
-    const evidence = e.type === 'message' ? recipientEvidence(e,person,at,start) : {}
+    const evidence = e.type === 'message' ? recipientEvidence(e,person,at,start,runtime) : {}
     const detail = [describe(e,at), outcome(e,at) === 'failed' && e.failure, ...Object.values(evidence)]
       .filter(Boolean).join(' · ')
     const original = hide ? undefined : e.type === 'tool' ? e.tool : e.text

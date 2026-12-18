@@ -17,14 +17,22 @@ export interface Insight {
   sent: number
   received: number
   dispatched: number
+  expected: number
+  settled: number
+  unconfirmed: boolean
   returned: number
   handoffs: number
   awaitingFollowup: boolean
+  reopened?: boolean
   completed: number
   latest?: Moment
   taskCode?: ActionCode
   task?: string
   contact?: Contact
+}
+
+export function isCollected(info: Insight) {
+  return info.expected > 0 && info.settled === info.expected && !info.unconfirmed
 }
 
 function newest(a: Moment, b: Moment) {
@@ -39,8 +47,8 @@ export function activity(data: Snapshot, at: number) {
   const tasks = new Map<string, Map<ActionCode, number>>()
   const links = new Map<string, Map<string, Contact>>()
   const recent: Moment[] = []
-  const returned = new Set<string>(), dispatched = new Set<string>()
-  const handoffAt = new Map<string,number>(), followupAt = new Map<string,number>()
+  const dispatched = new Set<string>()
+  const handoffAt = new Map<string,number>(), assignedAt = new Map<string,number>()
   const seen = new Set<string>()
   let sent = 0, received = 0, failed = 0
   const cursor = at === Infinity ? data.end : at
@@ -67,7 +75,8 @@ export function activity(data: Snapshot, at: number) {
   }
 
   for (const m of data.members) {
-    const insight: Insight = {tools:0, searches:0, seconds:0, sent:0, received:0, dispatched:0, returned:0, handoffs:0, awaitingFollowup:false, completed:0}
+    const insight: Insight = {tools:0, searches:0, seconds:0, sent:0, received:0, dispatched:0,
+      expected:0, settled:0, unconfirmed:false, returned:0, handoffs:0, awaitingFollowup:false, completed:0}
     members.set(m.id, insight)
     let elapsed = 0, until = -Infinity
     const runs = m.runs.length > 1 ? [...m.runs].sort((a,b) => a.start-b.start) : m.runs
@@ -97,7 +106,13 @@ export function activity(data: Snapshot, at: number) {
     const time = Math.max(e.time, e.end ?? e.time)
     const error = !!(e.error || e.failure || e.status === 'failed' || e.type === 'failed')
 
+    // While a direct request is unresolved, the previous result is still
+    // historical evidence, but cannot establish that all work is in.
+    if (e.type === 'followup' && (time > at || (!error && e.status !== 'ok')) &&
+        (!to || !people.has(to) || people.get(to)?.parentId === from)) who.unconfirmed = true
+
     if (e.type === 'tool') {
+      if (e.unconfirmedDispatch && (!error || time > at)) who.unconfirmed = true
       if (e.end == null || time > at || error || e.status !== 'ok') continue
       const code = taskCode(e)
       if (code === undefined) continue
@@ -142,31 +157,39 @@ export function activity(data: Snapshot, at: number) {
     if (e.type === 'followup') {
       if (time <= at && e.status === 'ok') {
         remember({kind:'followup',from,to,id,time,action:labels.followup},from)
+        // A previous turn's member can have an assignment without a new
+        // spawn. A reply can precede the tool result, so use the call time.
         if (to && people.get(to)?.parentId === from)
-          followupAt.set(to,Math.max(followupAt.get(to) ?? -Infinity,e.time))
+          assignedAt.set(to,Math.max(assignedAt.get(to) ?? -Infinity,e.time))
+        else if (!to || !people.has(to)) who.unconfirmed = true
       }
       continue
     }
-    if (!to || !people.has(to) || to === from) continue
+    if (!to || !people.has(to) || to === from) {
+      if (e.type === 'spawn') who.unconfirmed = true
+      continue
+    }
     if (e.type === 'spawn') {
       const child = people.get(to)!
-      if (child.parentId !== from || dispatched.has(to) || (e.status && e.status !== 'ok')) continue
+      if (dispatched.has(to)) continue
+      if (child.parentId !== from || (e.status && e.status !== 'ok')) {
+        who.unconfirmed = true
+        continue
+      }
       // A synchronous Claude dispatch can return only after the entire child
       // run. The child's start proves the handoff earlier than the tool result.
       const confirmed = Math.max(e.time, child.runs[0]?.start ?? Infinity)
-      if (!Number.isFinite(confirmed) || confirmed > at) continue
+      if (!Number.isFinite(confirmed) || confirmed > at) { who.unconfirmed = true; continue }
       dispatched.add(to)
+      assignedAt.set(to,Math.max(assignedAt.get(to) ?? -Infinity,confirmed))
       who.dispatched++
       remember({kind:'spawn',from,to,id,time:confirmed,action:labels.spawn},from,to)
     } else if (e.type === 'return' && people.get(from)?.parentId === to &&
         time <= at && (e.status == null || e.status === 'ok')) {
       // Count distinct direct children, retaining every follow-up return.
       members.get(to)!.handoffs++
+      if (!handoffAt.has(from)) members.get(to)!.returned++
       handoffAt.set(from,Math.max(handoffAt.get(from) ?? -Infinity,time))
-      if (!returned.has(from)) {
-        members.get(to)!.returned++
-        returned.add(from)
-      }
       remember({kind:'return',from,to,id,time,action:labels.return},from,to)
     }
   }
@@ -183,14 +206,23 @@ export function activity(data: Snapshot, at: number) {
       }
     }
   }
-  // One person may return twice. A new run reopens the assignment even
-  // if the follow-up call hasn't returned yet. Never erase past handoffs.
-  for (const [id,last] of handoffAt) {
-    const m = people.get(id)!
-    if (m.parentId && ((followupAt.get(id) ?? -Infinity) > last ||
-        m.runs.some(r => r.start > last && r.start <= at))) {
-      members.get(m.parentId)!.awaitingFollowup = true
+  // Match identities, not just counts. Returning twice still counts as one
+  // person in the header. A restart only reopens that person's progress.
+  for (const m of data.members) {
+    const parent = m.parentId && members.get(m.parentId)
+    if (!parent) continue
+    const assigned = assignedAt.get(m.id), last = handoffAt.get(m.id)
+    if (assigned == null) {
+      // An unpaired return or run is evidence of work, not a new dispatch.
+      if (last != null || m.runs.some(r=>r.start <= at)) parent.unconfirmed = true
+      continue
     }
+    parent.expected++
+    if (last == null) continue
+    if (assigned > last || m.runs.some(r => r.start > last && r.start <= at)) {
+      parent.awaitingFollowup = true
+      members.get(m.id)!.reopened = true
+    } else parent.settled++
   }
   function ancestor(parent: string, child: string) {
     let next = people.get(child)?.parentId

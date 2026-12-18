@@ -108,6 +108,49 @@ test('workflow ownership needs evidence, late sidecars reattach, stale transcrip
   await assert.rejects(store.snapshot(sid,'invalid'),RangeError)
 })
 
+test('a resumed child keeps its previous return and does not work through the gap', async t=>{
+  const {store,put} = fixture(t)
+  const time = (sec:number) => Date.UTC(2020,0,1,0,0,sec)
+  t.mock.method(Date,'now',()=>time(12))
+  put(main,user(0)+tool(1,'first','Agent',{})+result(4,'first',{agentId:'c'})+
+    tool(10,'again','Agent',{resume:'c'}))
+  put(sub+'agent-c.jsonl',user(2)+receipt(3,'first'))
+  const prior = {start:time(2),end:time(4),aborted:false}
+  const pending = await store.snapshot(sid)
+  assert.deepEqual(pending.members[1].runs,[prior])
+  assert.equal(pending.events.filter(e=>e.type==='return').length,1)
+  put(sub+'agent-c.jsonl',user(11))
+  const active = await store.snapshot(sid)
+  assert.deepEqual(active.members[1].runs,[prior,{start:time(11)}])
+  put(sub+'agent-c.jsonl',receipt(15,'second'))
+  put(main,result(16,'again',{agentId:'c'})+receipt(17,'all'))
+  const done = await store.snapshot(sid)
+  assert.deepEqual(done.members[1].runs,[prior,{start:time(11),end:time(16),aborted:false}])
+  assert.equal(done.events.filter(e=>e.type==='return').length,2)
+})
+
+test('an inferred live Claude session expires even when no more log entries arrive',async t=>{
+  const {store,put} = fixture(t)
+  const start = Date.UTC(2020,0,1)
+  let now = start+1
+  t.mock.method(Date,'now',()=>now)
+  put(main,user(0))
+  const [initial] = await store.list()
+  const live = await store.snapshot(sid)
+  assert.deepEqual(live.members[0].runs,[{start}])
+  now = start + 599999
+  assert.equal((await store.list(true))[0].updated,initial.updated)
+  now++
+  const [expired] = await store.list(true)
+  assert.ok(expired.updated > initial.updated)
+  const stale = await store.snapshot(sid)
+  assert.deepEqual(stale.members[0].runs,[])
+  assert.match(stale.warnings.join(' '),/状态待确认/)
+  assert.equal((await store.list(true))[0].updated,expired.updated)
+  put(main,receipt(601,'end'))
+  assert.equal((await store.snapshot(sid)).members[0].runs[0].end,start+601000)
+})
+
 test('inline progress, pending actions, late process results, concurrent replay and split UTF-8 writes',async t=>{
   const {store,put,projects} = fixture(t)
   put(main,user(1)+tool(2,'a1','Agent',{description:'复核清单'})+
@@ -137,6 +180,24 @@ test('inline progress, pending actions, late process results, concurrent replay 
   assert.deepEqual(await fresh.snapshot(sid),b)
   fresh.dispose()
   await assert.rejects(fresh.list(),/关闭/)
+})
+
+test('a split first Chinese character preserves byte offsets and a complete unterminated line', async t => {
+  const {store,put,projects} = fixture(t)
+  const first = Buffer.from(user(1,'检查日期'))
+  const cut = first.indexOf('检') + 1
+  put(main,first.subarray(0,cut))
+  const partial = await store.snapshot(sid)
+  assert.deepEqual(partial.members[0].runs,[])
+  put(main,first.subarray(cut))
+  put(main,receipt(2,'one').trimEnd())
+  const complete = await store.snapshot(sid)
+  assert.equal(complete.members[0].usage.length,1)
+  assert.equal(complete.members[0].partial,false)
+  put(main,'\n'+receipt(3,'two'))
+  const fresh = new ZhijianClaude(projects)
+  t.after(()=>fresh.dispose())
+  assert.deepEqual(await store.snapshot(sid),await fresh.snapshot(sid))
 })
 
 test('missing Claude cache fields never present a zero cache count or a known context size', async t => {

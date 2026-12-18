@@ -106,6 +106,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Mac 应用内置的 Node.js 24.21.0
+## Mac 应用内置的 Node.js 24.24.0
 
-运行时来自 [Node.js 官方通用安装包](https://nodejs.org/dist/v24.21.0/node-v24.21.0.pkg)。脚本校验[官方 SHA-256](https://nodejs.org/dist/v24.21.0/SHASUMS256.txt)，保留原始可执行文件的签名。完整的 Node.js 及其所含第三方许可随应用安装，位于 `Contents/Resources/Licenses/Node.js.rtf`。源码仓库不包含运行时二进制。
+运行时来自 [Node.js 官方通用安装包](https://nodejs.org/dist/v24.24.0/node-v24.24.0.pkg)。脚本校验[官方 SHA-256](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt)，保留原始可执行文件的签名。完整的 Node.js 及其所含第三方许可随应用安装，位于 `Contents/Resources/Licenses/Node.js.rtf`。源码仓库不包含运行时二进制。

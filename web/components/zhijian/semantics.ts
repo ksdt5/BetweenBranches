@@ -5,7 +5,7 @@ import { text } from './locale'
 export { actionCode, isCoordination, isMirrored, type ActionCode } from '../../../shared/zhijian-action'
 
 export const stateLabels = {
-  unknown:'待确认', working:text.working, aborted:'已中止', done:text.done,
+  unknown:'状态待确认', working:text.working, aborted:'已中止', done:text.done,
 }
 export type StateCode = keyof typeof stateLabels
 

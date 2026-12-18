@@ -1,16 +1,18 @@
 /**
- * Read-only Codex history for the standalone app. A poll refreshes the directory
+ * Read-only Codex history for the standalone app. A scan refreshes the directory
  * index and reads headers of changed files. catalogList() separately derives
  * root topics. Only snapshot() hydrates the group's event streams. Never
  * derive a filesystem path from a browser-supplied ID.
  */
-import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
-import { lstat, open, readdir, type FileHandle } from 'node:fs/promises'
+import { lstat, open, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ZhijianCatalog } from './zhijian-catalog'
+import { DirectoryScan } from './zhijian-scan'
+import { fingerprint, readLines } from './zhijian-lines'
 import { ZhijianRollout, project } from '../extension/src/zhijian-rollout'
+import { warning } from '../extension/src/zhijian-warnings'
 import type { SessionSummary, Snapshot } from '../shared/zhijian'
 
 interface Header { id: string; parent?: string; child: boolean }
@@ -26,7 +28,6 @@ interface Progress {
 
 const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW
 const MAX_HEADER_BYTES = 1024 * 1024
-const MAX_LINE_BYTES = 32 * 1024 * 1024
 const MAX_OPEN_GROUPS = 4
 
 async function* paths(dir: string, depth = 0): AsyncGenerator<string> {
@@ -145,53 +146,6 @@ function groupFiles(files: Iterable<FileInfo>, previous: Map<string, Group>) {
   return { roots, groups }
 }
 
-// A faster truncate-and-rewrite may grow past the original size between polls.
-// Check the old read boundary before reusing the parser. Keep no raw file tail.
-async function fingerprint(handle: FileHandle, offset: number) {
-  const length = Math.min(256, offset)
-  const bytes = Buffer.alloc(length)
-  await handle.read(bytes, 0, length, offset - length)
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
-/** Work in byte offsets. A split UTF-8 character must never become U+FFFD.
- * A partial final record stays on disk and is read again after the next write. */
-async function drain(handle: FileHandle, state: Progress) {
-  let pos = state.offset
-  const size = state.file.stat.size
-  let parts: Buffer[] = []
-  while (pos < size) {
-    const buf = Buffer.allocUnsafe(Math.min(size - pos, 256 * 1024))
-    const { bytesRead } = await handle.read(buf, 0, buf.length, pos)
-    if (!bytesRead) throw new Error('会话记录正在变化，请稍后重试')
-    const block = buf.subarray(0, bytesRead)
-    for (let start = 0; start < bytesRead;) {
-      const end = block.indexOf(10, start)
-      const stop = end < 0 ? bytesRead : end
-      if (pos + stop - state.offset > MAX_LINE_BYTES) {
-        state.skipped = true
-        parts = []
-      } else {
-        const part = block.subarray(start, stop)
-        if (end < 0) { parts.push(part); break }
-        const line = parts.length ? Buffer.concat([...parts, part]) : part
-        if (line.length) state.parser.push(line.toString('utf8'))
-        parts = []
-      }
-      if (end < 0) break
-      start = end + 1
-      state.offset = pos + start
-    }
-    pos += bytesRead
-  }
-  if (parts.length) {
-    const line = Buffer.concat(parts).toString('utf8')
-    try { JSON.parse(line) } catch { return }
-    state.parser.push(line)
-    state.offset = pos
-  }
-}
-
 async function ingest(file: FileInfo, old?: Progress): Promise<Progress> {
   if (old?.file === file) return old
   const handle = await open(file.path, READ_ONLY)
@@ -205,7 +159,7 @@ async function ingest(file: FileInfo, old?: Progress): Promise<Progress> {
     const state: Progress = resume ? { ...old, file } : {
       file, parser: new ZhijianRollout(file.header!.id), offset: 0, fingerprint: '', skipped: false,
     }
-    await drain(handle, state)
+    await readLines(handle, file.stat.size, state, line => state.parser.push(line))
     state.fingerprint = await fingerprint(handle, state.offset)
     return state
   } finally { await handle.close() }
@@ -219,7 +173,10 @@ export class ZhijianHistory {
   private queue = Promise.resolve()
   private disposed = false
 
-  constructor(private readonly directory = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')) {}
+  private readonly directoryScan: DirectoryScan
+  constructor(private readonly directory = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')) {
+    this.directoryScan = new DirectoryScan(directory)
+  }
 
   // Serialize concurrent tab refreshes so each parser sees a given byte once.
   private run<T>(operation: () => Promise<T>): Promise<T> {
@@ -231,7 +188,7 @@ export class ZhijianHistory {
     return result
   }
 
-  private async scan() {
+  private scan = async () => {
     const next = new Map<string, FileInfo>()
     const pending: Promise<void>[] = []
     for await (const path of paths(this.directory)) {
@@ -245,17 +202,17 @@ export class ZhijianHistory {
     for (const id of this.cache.keys()) if (!this.catalog.groups.has(id)) this.cache.delete(id)
   }
 
-  list(): Promise<SessionSummary[]> {
+  list(conditional = false): Promise<SessionSummary[]> {
     return this.run(async () => {
-      await this.scan()
+      await this.directoryScan.refresh(this.scan,conditional)
       return [...this.catalog.groups.values()].map(group => ({ ...group.summary }))
         .sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
     })
   }
 
-  async catalogList():Promise<SessionSummary[]> {
+  async catalogList(conditional = false):Promise<SessionSummary[]> {
     const rows = await this.run(async()=>{
-      await this.scan()
+      await this.directoryScan.refresh(this.scan,conditional)
       return [...this.catalog.groups.values()].map(g=>({summary:{...g.summary},file:g.files.find(f=>f.header?.id===g.summary.id)}))
         .sort((a,b)=>b.summary.updated-a.summary.updated || a.summary.id.localeCompare(b.summary.id))
     })
@@ -264,7 +221,7 @@ export class ZhijianHistory {
 
   snapshot(id: string, turn?: string): Promise<Snapshot> {
     return this.run(async () => {
-      await this.scan()
+      await this.directoryScan.refresh(this.scan)
       const root = this.catalog.roots.get(id)
       const group = root && this.catalog.groups.get(root)
       if (!root || !group) throw new RangeError('未找到会话')
@@ -291,9 +248,9 @@ export class ZhijianHistory {
         project([current.get(id)!.parser], id, turn)
         result = project(parsers, root, 'all')
       }
-      if (states.some(s => s.skipped)) result.warnings.push('部分超大记录已跳过，统计可能不完整')
-      if (group.summary.orphan && !result.warnings.some(w => w.includes('上级待确认'))) {
-        result.warnings.push('上级待确认，找到上级记录后会自动补连')
+      if (states.some(s => s.skipped)) result.warnings.push(warning.oversized)
+      if (group.summary.orphan && !result.warnings.includes(warning.parent)) {
+        result.warnings.push(warning.parent)
       }
       return result
     })
@@ -301,6 +258,7 @@ export class ZhijianHistory {
 
   dispose() {
     this.disposed = true
+    this.directoryScan.dispose()
     this.directoryNames.dispose()
     this.index.clear()
     this.catalog.groups.clear()

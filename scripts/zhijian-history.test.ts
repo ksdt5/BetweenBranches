@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ZhijianHistory } from './zhijian-history'
+import { privateTree } from '../shared/zhijian-private'
+import { activity, isCollected } from '../web/components/zhijian/activity'
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'zhijian-history-'))
@@ -36,6 +38,51 @@ function start(turn: string, ms = 1) {
 function tool(id: number) {
   return line('response_item', { type: 'function_call', name: 'check_数字', arguments: '{}', call_id: 'c' + id }, id + 2)
 }
+
+test('turn selection, privacy and incremental writes agree about who still owes a result', async t => {
+  const {history,put} = fixture(t)
+  const child = (id:string, parent:string, ms:number) => line('event_msg',{
+    type:'task_started',turn_id:id,root_turn_id:parent,turn_attribution:{parent_turn_id:parent},
+  },ms)
+  const done = (turn_id:string, ms:number) => line('event_msg',{type:'task_complete',turn_id},ms)
+  const launch = (id:string, ms:number, again=false) => line('response_item',{
+    type:'function_call',name:again?'followup_task':'spawn_agent',call_id:id+ms,
+    arguments:JSON.stringify(again ? {target:id,message:'核对'} : {task_name:id}),
+  },ms)
+  const result = (id:string, ms:number, again=false) => line('response_item',{
+    type:'function_call_output',call_id:id+ms,output:again?'':{agent_id:id},
+  },ms+1)
+  const back = (id:string, ms:number) => line('response_item',{
+    type:'agent_message',author:'/root/'+id,recipient:'/root',
+    content:[{text:'Message Type: FINAL_ANSWER\nPayload:\n核查完毕'}],
+  },ms)
+  const root = put('root',meta('root')+start('first',1)+launch('b',2)+result('b',2)+back('b',8)+done('first',9)+
+    start('second',10)+launch('a',11)+result('a',11)+launch('b',14,true)+result('b',14,true)+back('b',19))
+  const a = put('a',meta('a','root')+child('a1','second',13))
+  put('b',meta('b','root')+child('b1','first',4)+done('b1',7)+child('b2','second',16)+done('b2',18))
+  async function check(turn:string, settled:number, handoffs:number, collected:boolean, at=Infinity) {
+    const data = await history.snapshot('root',turn)
+    data.runtime = 'codex'
+    for (const view of [data,privateTree(data)]) {
+      const main = activity(view,at).members.get('root')!
+      assert.deepEqual([main.expected,main.settled,main.handoffs,isCollected(main)],[2,settled,handoffs,collected])
+    }
+  }
+  await check('second',1,1,false)
+  appendFileSync(a,done('a1',20))
+  appendFileSync(root,back('a',21))
+  await check('second',2,2,true)
+  await check('second',1,1,false,Date.UTC(2020,0,1)+19)
+  await check('all',2,3,true)
+  appendFileSync(root,launch('pending',22))
+  await check('second',2,2,false)
+  appendFileSync(root,line('response_item',{
+    type:'function_call_output',call_id:'pending22',output:'collab spawn failed: agent thread limit reached',
+  },24))
+  await check('second',2,2,true)
+  await check('second',2,2,false,Date.UTC(2020,0,1)+23)
+  await check('second',2,2,true,Date.UTC(2020,0,1)+21)
+})
 
 test('index is metadata-only, historical, cwd independent and excludes approval threads and links', async t => {
   const { history, root, base, put } = fixture(t)

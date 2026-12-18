@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { Snapshot } from '../../shared/zhijian'
 import { privateTree } from '../../shared/zhijian-private'
 import { controlledDuty } from '../../extension/src/zhijian-titles'
+import { warning } from '../../extension/src/zhijian-warnings'
 
 const key = 'abc123456789012345678901'
 const raw = '样本暗号'
@@ -63,6 +64,18 @@ test('private Claude projections rebuild structural labels even for plausible fr
   assert.equal(small.members[1].titleSource,'structure')
   assert.equal(small.members[1].parentId,small.id)
   assert.equal(small.events[0].to,small.members[1].id)
+})
+
+test('known incomplete-record reasons survive privacy mode, untrusted text never does',()=>{
+  for (const runtime of ['codex','claude'] as const) {
+    const full = sample(runtime)
+    full.warnings = [warning.parent,warning.usage,raw,warning.parent,warning.timing+' '+raw]
+    const safe = privateTree(full)
+    assert.deepEqual(safe.warnings,[warning.parent,warning.usage,warning.incomplete])
+    assert.doesNotMatch(JSON.stringify(safe),/样本暗号/)
+    assert.deepEqual(privateTree(safe).warnings,safe.warnings)
+    assert.deepEqual(privateTree({...full,warnings:[]}).warnings,[])
+  }
 })
 
 test('a controlled duty is composed entirely of public vocabulary',()=>{

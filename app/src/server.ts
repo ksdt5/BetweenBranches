@@ -71,12 +71,13 @@ export async function startServer(options: ServerOptions) {
       if (headers['x-zhijian'] !== 'zhijian') return reject(403)
       try {
         let payload: unknown
+        const conditional = !!headers['if-none-match']
         if (url === '/api/sessions') {
-          const [codexRows, claudeRows] = await Promise.all([history.list(), claude.list()])
+          const [codexRows, claudeRows] = await Promise.all([history.list(conditional), claude.list(conditional)])
           payload = [...codexRows.map(s => ({ ...s, runtime: 'codex' })),
             ...claudeRows.map(s => ({ ...s, runtime: 'claude' }))].sort((a,b) => b.updated - a.updated)
         } else if (url === '/api/catalog' || url === '/api/catalog/visible') {
-          const [codex, claudeCode] = await Promise.all([history.catalogList(), claude.catalogList()])
+          const [codex, claudeCode] = await Promise.all([history.catalogList(conditional), claude.catalogList(conditional)])
           const entries: SessionSummary[] = [
             ...codex.map(s => ({ ...s, runtime: 'codex' as const })),
             ...claudeCode.map(s => ({ ...s, runtime: 'claude' as const })),
